@@ -1,24 +1,89 @@
-# Metronome
-I've updated index.html with chord diagrams and microphone chord detection. I checked it two ways: the page loads with no errors and all 14 diagrams render correctly. Before adding detection, I ran its algorithm on simulated guitar strums of all 14 chords and it named every one correctly, including major vs. minor. I haven't tried it on a real guitar.
+# Chord Practice Metronome
 
-Chord diagrams
+A single-page guitar practice tool (`index.html`). It keeps time, shows a random chord from your practice list each measure along with its chord diagram, and can listen through your microphone to tell you whether you played the chord correctly.
 
-A diagram appears next to the chord name for every chord in your list.
-It shows open strings (○), muted strings (✕), finger numbers, barres, and a fret marker like "3fr" for Cm and Gm.
-The diagram changes on beat 4 along with the chord name, so you see the next shape before you have to play it.
+No install, no build step, no external libraries. All sounds are generated in the browser.
 
-Chord detection
+## Quick start
 
-Click 🎤 Enable Chord Detection. It shows "You played: X" in green with ✓ when it matches the chord you should be playing, and in red with "✗ Expected C" when it doesn't.
-Each measure counts against the chord announced for it, so the beat-4 preview doesn't mark you wrong while you're still holding the current chord.
-It keeps a running score (e.g. "7 / 9 measures"), which resets each time you press Start.
-With the metronome stopped, it works as a free-play chord identifier.
-A level meter shows how loud the mic is hearing you. The orange line is the trigger point, which you can move with the new Mic Sensitivity slider in Settings.
+1. Open `index.html` in a browser (see [Microphone access](#microphone-access) if you want chord detection).
+2. Set **BPM** and **Time** (time signature).
+3. Press **START**. A new chord appears each measure, previewed on the last beat (orange) so you can get your hand ready.
+4. Optional: click **🎤 Enable Chord Detection** to have it check what you play.
 
-Things to know
+## Main screen
 
-Opening the file: browsers only allow mic access on https:// or http://localhost pages. Double-clicking the file works in Chrome but may be blocked elsewhere. If you get a mic error, serve the folder locally (for example, python -m http.server) or host it the way you host your other tools.
-Speakers vs. headphones: through speakers, the mic would hear the clicks and voice announcements, so the app ignores audio just after each click and while the voice is speaking. At fast tempos that leaves little listening time.
-With headphones, turn on Using Headphones in Settings and it will listen continuously.
-The Texas Blues kit has a long ride cymbal, so it gets the largest gap.
-What it detects: it identifies major and minor triads in any key. A wrong note or a muffled string that changes the chord (for example, missing the minor third) will show as a different chord or not register. A slightly buzzy note usually still passes, so treat a ✓ as "right chord" rather than "perfectly clean."
+| Element | What it does |
+|---|---|
+| **BPM** | Clicks per minute (10–300). Every dot is one click. |
+| **Time** | Time signature: 2/4, 3/4, 4/4, 5/4, 6/8, 7/8, 9/8, 12/8 |
+| **Beat dots** | Beat 1 lights blue, the first beat of each group lights light blue, the last beat (chord preview) lights orange, all others green. Gaps between dots show the grouping. |
+| **Chord + diagram** | The chord to play this measure, with open (○) and muted (✕) strings, finger numbers, barres, and a fret marker (e.g. "3fr") |
+| **Chord detection panel** | What the mic heard, ✓ / ✗ against the chord you should be playing, a level meter, and a per-measure score |
+
+## Time signatures
+
+| Time | Felt as | Good for |
+|---|---|---|
+| 2/4 | 1 2 | Marches, polkas |
+| 3/4 | 1 2 3 | Waltzes, country ballads |
+| 4/4 | 1 2 3 4 | Most rock, pop, blues |
+| 5/4 | 3 + 2 | "Take Five" style |
+| 6/8 | 3 + 3 | Ballads, Irish jigs |
+| 7/8 | 2 + 2 + 3 | Prog rock |
+| 9/8 | 3 + 3 + 3 | Slip jigs |
+| 12/8 | 3 + 3 + 3 + 3 | Slow blues, shuffles |
+
+In the /8 meters each dot is an eighth note, so try about three times your 4/4 BPM for the usual feel. You can switch time signatures while playing; the next click starts a fresh measure.
+
+## Settings (⚙️)
+
+**Sound**
+
+- *Clicks:* Electronic Beep, Woodblock, Cowbell, Rimshot, Analog Metronome (tick-tock with a bell on beat 1)
+- *Grooves:* Rock Drum Kit, Texas Blues Stomp, Shuffle (swung eighths in x/4 meters; built-in triplet feel in x/8 meters)
+
+Every sound accents beat 1, and accents the start of each group more lightly. Drum grooves follow the time signature (e.g. Rock in 6/8 is kick on 1, snare on 4).
+
+**Subdivide:** Off, Eighths, Triplets or Sixteenths. Quiet high ticks between beats for practicing strumming patterns. They don't interfere with chord detection.
+
+**Root Bass Note:** plays the root of the current chord on beat 1 of each measure (e.g. A for Am). Best with headphones. Through speakers, chord detection pauses for about a second while it sounds.
+
+**Voice Announce:** speaks the next chord name on the preview beat.
+
+**Mic Sensitivity:** moves the trigger line (orange mark on the level meter). Raise it if a quiet guitar rarely reaches the line.
+
+**Using Headphones:** tells chord detection the metronome isn't coming through speakers, so it can listen continuously instead of pausing for clicks.
+
+**Select Practice Chords:** choose which of the 14 chords (A, Am, B, Bm, C, Cm, D, Dm, E, Em, F, Fm, G, Gm) appear.
+
+All settings are remembered in your browser.
+
+## Chord detection
+
+- Detects major and minor chords in any key from the guitar's sound.
+- With the metronome running, each measure is scored against the chord shown for it ("Score: 7 / 9 measures"). The score resets when you press START.
+- With the metronome stopped, it works as a free-play chord identifier.
+- When you turn on the mic, let it hear the room for a second before you strum, so it can learn the background noise.
+- Tuned to work with quiet sources such as an unplugged electric guitar.
+- The status line under the result says what it's doing: "pausing for the metronome click", "Not sure yet — closest: Am", or "no clear notes — move the mic closer".
+
+**Tips**
+
+- Keep the mic close to the guitar body, especially with an unplugged electric.
+- Use headphones and turn on **Using Headphones** for the most reliable results, especially at fast tempos, with subdivisions or with Root Bass Note.
+- A ✓ means "right chord," not "perfectly clean." A slightly buzzy note usually still passes, but a muted string that changes the chord (such as the string carrying the third) will read as a different chord.
+
+## Microphone access
+
+Browsers only allow microphone access on `https://` pages or `http://localhost`. Opening the file directly by double-clicking works in Chrome but may be blocked in other browsers. If you get a microphone error, either:
+
+- serve the folder locally: `python -m http.server`, then open `http://localhost:8000`, or
+- host it on an `https://` site (for example, GitHub Pages).
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html` | The app (current version) |
+| `oldindex.html` | The original metronome before chord diagrams and detection were added |
