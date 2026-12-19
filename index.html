@@ -29,6 +29,11 @@
             max-width: 500px;
         }
 
+        @media (max-width: 500px) {
+            body { padding: 10px; }
+            .container { padding: 24px 14px; box-sizing: border-box; }
+        }
+
         h1 {
             margin-top: 0;
             margin-bottom: 25px;
@@ -61,13 +66,15 @@
         .measure-indicator {
             display: flex;
             justify-content: center;
-            gap: 15px;
-            margin: 20px 0;
+            flex-wrap: wrap;
+            gap: var(--dot-gap, 15px);
+            margin: 20px 0 6px 0;
         }
 
         .beat-dot {
-            width: 45px;
-            height: 45px;
+            width: var(--dot-size, 45px);
+            height: var(--dot-size, 45px);
+            flex-shrink: 0;
             border-radius: 50%;
             background-color: #444455;
             display: flex;
@@ -77,6 +84,16 @@
             font-size: 1.2rem;
             color: #888;
             transition: background-color 0.05s ease, box-shadow 0.05s ease;
+        }
+
+        /* First beat of each group (e.g. 1 and 4 in 6/8) */
+        .beat-dot.group-start { color: #c8cede; box-shadow: inset 0 0 0 2px #5a5a70; }
+        .beat-dot.group-gap { margin-left: var(--group-gap, 14px); }
+
+        .beat-dot.active-secondary {
+            background-color: #7fd0ff;
+            color: #1e1e24;
+            box-shadow: 0 0 18px #7fd0ff;
         }
 
         .beat-dot.active-accent {
@@ -95,6 +112,13 @@
             background-color: #ffaa00;
             color: #1e1e24;
             box-shadow: 0 0 20px #ffaa00;
+        }
+
+        #meterHint {
+            min-height: 18px;
+            font-size: 0.85rem;
+            color: #888;
+            margin-bottom: 10px;
         }
 
         .chord-row {
@@ -277,7 +301,9 @@
             cursor: pointer;
         }
 
-        input[type="checkbox"]#voiceToggle {
+        input[type="checkbox"]#voiceToggle,
+        input[type="checkbox"]#bassToggle,
+        input[type="checkbox"]#headphonesToggle {
             width: 18px;
             height: 18px;
             cursor: pointer;
@@ -331,15 +357,13 @@
         
         <div class="top-controls">
             <label for="bpm">BPM:</label>
-            <input type="number" id="bpm" value="50" min="10" max="240">
+            <input type="number" id="bpm" value="50" min="10" max="300">
+            <label for="meterSelect" style="margin-left: 12px;">Time:</label>
+            <select id="meterSelect" style="font-size: 1.1rem; padding: 8px; font-weight: bold;"></select>
         </div>
 
-        <div class="measure-indicator">
-            <div class="beat-dot" id="dot-0">1</div>
-            <div class="beat-dot" id="dot-1">2</div>
-            <div class="beat-dot" id="dot-2">3</div>
-            <div class="beat-dot" id="dot-3">4</div>
-        </div>
+        <div class="measure-indicator" id="measureIndicator"></div>
+        <div id="meterHint"></div>
 
         <div class="chord-row">
             <div id="chordDisplay">-</div>
@@ -371,11 +395,32 @@
                 <div class="control-group">
                     <label for="soundSelect">Sound:</label>
                     <select id="soundSelect">
-                        <option value="beep">Electronic Beep</option>
-                        <option value="woodblock">Woodblock</option>
-                        <option value="rock">Rock Drum Kit</option>
-                        <option value="blues">Texas Blues Stomp</option>
+                        <optgroup label="Clicks">
+                            <option value="beep">Electronic Beep</option>
+                            <option value="woodblock">Woodblock</option>
+                            <option value="cowbell">Cowbell</option>
+                            <option value="rimshot">Rimshot</option>
+                            <option value="analog">Analog Metronome</option>
+                        </optgroup>
+                        <optgroup label="Grooves">
+                            <option value="rock">Rock Drum Kit</option>
+                            <option value="blues">Texas Blues Stomp</option>
+                            <option value="shuffle">Shuffle</option>
+                        </optgroup>
                     </select>
+                </div>
+                <div class="control-group">
+                    <label for="subdivSelect">Subdivide:</label>
+                    <select id="subdivSelect">
+                        <option value="1">Off</option>
+                        <option value="2">Eighths</option>
+                        <option value="3">Triplets</option>
+                        <option value="4">Sixteenths</option>
+                    </select>
+                </div>
+                <div class="control-group">
+                    <label for="bassToggle" style="cursor: pointer;" title="Plays the root note of the current chord on beat 1. Best with headphones — through speakers, chord detection pauses while it sounds.">Root Bass Note:</label>
+                    <input type="checkbox" id="bassToggle">
                 </div>
                 <div class="control-group">
                     <label for="voiceToggle" style="cursor: pointer;">Voice Announce:</label>
@@ -484,10 +529,77 @@
         let audioCtx;
         let noiseBuffer; 
         let currentBeat = 0; 
-        const beatsPerMeasure = 4;
+
+        // --- TIME SIGNATURES ---
+        // groups: how the clicks are felt (first click of each group gets a secondary accent)
+        // kick / snare: which clicks get those drums in the Rock kit (Blues kit: kick on every
+        // group start, snare on the same backbeats, ride on every click)
+        // BPM always means "clicks per minute" — every dot is one click.
+        const meters = {
+            '2/4':  { groups: [1,1],     kick: [0],    snare: [1],       hint: 'March / polka feel' },
+            '3/4':  { groups: [1,1,1],   kick: [0],    snare: [1,2],     hint: 'Waltz: ONE two three' },
+            '4/4':  { groups: [1,1,1,1], kick: [0,2],  snare: [1,3],     hint: '' },
+            '5/4':  { groups: [3,2],     kick: [0,3],  snare: [1,2,4],   hint: 'Felt as 3 + 2 (Take Five style)' },
+            '6/8':  { groups: [3,3],     kick: [0],    snare: [3],       hint: 'Each dot is an eighth note — felt as 2 big beats (1 & 4)' },
+            '7/8':  { groups: [2,2,3],   kick: [0,4],  snare: [2],       hint: 'Felt as 2 + 2 + 3 (common prog rock grouping)' },
+            '9/8':  { groups: [3,3,3],   kick: [0,6],  snare: [3],       hint: 'Each dot is an eighth note — felt as 3 big beats (slip jig feel)' },
+            '12/8': { groups: [3,3,3,3], kick: [0,6],  snare: [3,9],     hint: 'Each dot is an eighth note — slow blues / shuffle, felt as 4 big beats' }
+        };
+        let meterKey = '4/4';
+        let beatsPerMeasure = 4;
+        let groupStarts = [0, 1, 2, 3];
+
+        function buildMeter(key) {
+            const m = meters[key] || meters['4/4'];
+            meterKey = meters[key] ? key : '4/4';
+            beatsPerMeasure = m.groups.reduce((a, b) => a + b, 0);
+            groupStarts = [];
+            let pos = 0;
+            m.groups.forEach(g => { groupStarts.push(pos); pos += g; });
+
+            const ind = document.getElementById('measureIndicator');
+            ind.innerHTML = '';
+            // Shrink the dots so even 12 fit on one row
+            const simple = m.groups.every(g => g === 1);
+            let size = beatsPerMeasure <= 4 ? 45 : beatsPerMeasure <= 7 ? 38 : beatsPerMeasure <= 9 ? 32 : 28;
+            let gap = beatsPerMeasure <= 4 ? 15 : beatsPerMeasure <= 7 ? 8 : 5;
+            let groupGap = simple ? 0 : 12;
+            // On narrow screens, shrink until one row fits the available width
+            const avail = ind.clientWidth || 400;
+            const rowWidth = () => beatsPerMeasure * size + (beatsPerMeasure - 1) * gap + (m.groups.length - 1) * groupGap;
+            if (rowWidth() > avail) {
+                gap = Math.min(gap, 4);
+                groupGap = simple ? 0 : 8;
+                size = Math.max(18, Math.floor((avail - (beatsPerMeasure - 1) * gap - (m.groups.length - 1) * groupGap) / beatsPerMeasure));
+            }
+            ind.style.setProperty('--dot-size', size + 'px');
+            ind.style.setProperty('--dot-gap', gap + 'px');
+            ind.style.setProperty('--group-gap', groupGap + 'px');
+            for (let i = 0; i < beatsPerMeasure; i++) {
+                const d = document.createElement('div');
+                d.className = 'beat-dot';
+                d.id = `dot-${i}`;
+                d.innerText = i + 1;
+                d.style.fontSize = size < 24 ? '0.75rem' : size < 35 ? '0.95rem' : '1.2rem';
+                const isGroupStart = groupStarts.includes(i);
+                if (isGroupStart && m.groups.some(g => g > 1)) d.classList.add('group-start');
+                if (isGroupStart && i > 0 && m.groups.some(g => g > 1)) d.classList.add('group-gap');
+                ind.appendChild(d);
+            }
+            document.getElementById('meterHint').innerText = m.hint;
+        }
+
+        function clearDots() {
+            for (let i = 0; i < beatsPerMeasure; i++) {
+                const d = document.getElementById(`dot-${i}`);
+                if (d) d.classList.remove('active', 'active-accent', 'active-prep', 'active-secondary');
+            }
+        }
 
         const bpmInput = document.getElementById('bpm');
         const soundSelect = document.getElementById('soundSelect');
+        const subdivSelect = document.getElementById('subdivSelect');
+        const bassToggle = document.getElementById('bassToggle');
         const voiceToggle = document.getElementById('voiceToggle');
         const startStopBtn = document.getElementById('startStopBtn');
         const chordDisplay = document.getElementById('chordDisplay');
@@ -548,6 +660,17 @@
                 localStorage.setItem('metronomeSound', e.target.value);
             });
 
+            const savedSub = localStorage.getItem('metronomeSubdiv');
+            if (savedSub && ['1','2','3','4'].includes(savedSub)) subdivSelect.value = savedSub;
+            subdivSelect.addEventListener('change', (e) => {
+                localStorage.setItem('metronomeSubdiv', e.target.value);
+            });
+
+            bassToggle.checked = localStorage.getItem('metronomeBass') === 'true';
+            bassToggle.addEventListener('change', (e) => {
+                localStorage.setItem('metronomeBass', e.target.checked);
+            });
+
             const savedVoice = localStorage.getItem('metronomeVoice');
             if (savedVoice !== null) {
                 voiceToggle.checked = savedVoice === 'true';
@@ -556,6 +679,29 @@
             }
             voiceToggle.addEventListener('change', (e) => {
                 localStorage.setItem('metronomeVoice', e.target.checked);
+            });
+
+            const meterSelect = document.getElementById('meterSelect');
+            Object.keys(meters).forEach(k => {
+                const o = document.createElement('option');
+                o.value = k; o.innerText = k;
+                meterSelect.appendChild(o);
+            });
+            let savedMeter = null;
+            try { savedMeter = localStorage.getItem('metronomeMeter'); } catch (e) {}
+            meterSelect.value = meters[savedMeter] ? savedMeter : '4/4';
+            buildMeter(meterSelect.value);
+            let resizeTimer;
+            window.addEventListener('resize', () => {
+                clearTimeout(resizeTimer);
+                resizeTimer = setTimeout(() => { if (!isPlaying) buildMeter(meterKey); }, 150);
+            });
+            meterSelect.addEventListener('change', (e) => {
+                try { localStorage.setItem('metronomeMeter', e.target.value); } catch (err) {}
+                clearDots();
+                buildMeter(e.target.value);
+                // Keep playing; the next click becomes beat 1 of a fresh measure
+                if (isPlaying) currentBeat = 0;
             });
 
             const savedSens = localStorage.getItem('metronomeSensitivity');
@@ -637,15 +783,15 @@
             noise.start(time);
         }
 
-        function playRide(time) {
+        function playRide(time, level = 0.4, decay = 0.7) {
             const noise = audioCtx.createBufferSource();
             noise.buffer = noiseBuffer;
             const bandpass = audioCtx.createBiquadFilter();
             bandpass.type = 'bandpass';
             bandpass.frequency.value = 4500; 
             const gain = audioCtx.createGain();
-            gain.gain.setValueAtTime(0.4, time);
-            gain.gain.exponentialRampToValueAtTime(0.01, time + 0.7); 
+            gain.gain.setValueAtTime(level, time);
+            gain.gain.exponentialRampToValueAtTime(0.01, time + decay); 
             noise.connect(bandpass).connect(gain).connect(audioCtx.destination);
             noise.start(time);
         }
@@ -664,14 +810,14 @@
         }
 
         // New Dedicated Woodblock Synthesizer
-        function playWoodblock(time, isAccent) {
+        function playWoodblock(time, isAccent, isSecondary) {
             const osc = audioCtx.createOscillator();
             const gain = audioCtx.createGain();
             osc.connect(gain).connect(audioCtx.destination);
             
             // Square wave for a hollow, wooden sound
             osc.type = 'square'; 
-            const startFreq = isAccent ? 1000 : 700;
+            const startFreq = isAccent ? 1000 : isSecondary ? 850 : 700;
             
             osc.frequency.setValueAtTime(startFreq, time);
             // Quick pitch bend downward to simulate the percussive strike
@@ -685,34 +831,185 @@
             osc.stop(time + 0.05);
         }
 
+        // Classic drum-machine cowbell: two square waves through a bandpass
+        function playCowbell(time, isAccent, isSecondary) {
+            const level = isAccent ? 0.55 : isSecondary ? 0.42 : 0.32;
+            const freqs = isAccent ? [587, 870] : [540, 800];
+            const bp = audioCtx.createBiquadFilter();
+            bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.2;
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(level, time);
+            gain.gain.exponentialRampToValueAtTime(level * 0.3, time + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.001, time + 0.35);
+            bp.connect(gain).connect(audioCtx.destination);
+            freqs.forEach(f => {
+                const o = audioCtx.createOscillator();
+                o.type = 'square'; o.frequency.value = f;
+                o.connect(bp); o.start(time); o.stop(time + 0.36);
+            });
+        }
+
+        // Rimshot / clave crack: a bright resonant ping plus a tiny noise snap
+        function playRimshot(time, isAccent, isSecondary) {
+            const level = isAccent ? 0.52 : isSecondary ? 0.38 : 0.28;
+            const o = audioCtx.createOscillator();
+            o.type = 'sine';
+            o.frequency.value = isAccent ? 2100 : 1750;
+            const og = audioCtx.createGain();
+            og.gain.setValueAtTime(level, time);
+            og.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+            o.connect(og).connect(audioCtx.destination);
+            o.start(time); o.stop(time + 0.06);
+
+            const n = audioCtx.createBufferSource();
+            n.buffer = noiseBuffer;
+            const hp = audioCtx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 2500;
+            const ng = audioCtx.createGain();
+            ng.gain.setValueAtTime(level * 0.8, time);
+            ng.gain.exponentialRampToValueAtTime(0.001, time + 0.015);
+            n.connect(hp).connect(ng).connect(audioCtx.destination);
+            n.start(time); n.stop(time + 0.02);
+        }
+
+        // Wind-up metronome: woody tick/tock, with a bell on beat 1
+        let analogTock = false;
+        function playAnalog(time, isAccent, isSecondary) {
+            analogTock = !analogTock;
+            const n = audioCtx.createBufferSource();
+            n.buffer = noiseBuffer;
+            const bp = audioCtx.createBiquadFilter();
+            bp.type = 'bandpass'; bp.Q.value = 5;
+            bp.frequency.value = analogTock ? 2700 : 3200;
+            const g = audioCtx.createGain();
+            const level = isSecondary ? 4.2 : 3.4;
+            g.gain.setValueAtTime(level, time);
+            g.gain.exponentialRampToValueAtTime(0.001, time + 0.025);
+            n.connect(bp).connect(g).connect(audioCtx.destination);
+            n.start(time); n.stop(time + 0.03);
+
+            if (isAccent) {
+                [[2093, 0.22], [5778, 0.08]].forEach(([f, lv]) => {   // bell partials
+                    const o = audioCtx.createOscillator();
+                    o.type = 'sine'; o.frequency.value = f;
+                    const bg = audioCtx.createGain();
+                    bg.gain.setValueAtTime(lv, time);
+                    bg.gain.exponentialRampToValueAtTime(0.001, time + 0.6);
+                    o.connect(bg).connect(audioCtx.destination);
+                    o.start(time); o.stop(time + 0.62);
+                });
+            }
+        }
+
+        // Quiet, high "tick" for subdivisions — kept above 2 kHz so the chord
+        // detector (which listens below 1 kHz) never needs to pause for it
+        let scheduledSubs = [];
+        function playSubTick(time) {
+            const n = audioCtx.createBufferSource();
+            n.buffer = noiseBuffer;
+            const hp = audioCtx.createBiquadFilter();
+            hp.type = 'highpass'; hp.frequency.value = 3500;
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0.18, time);
+            g.gain.exponentialRampToValueAtTime(0.001, time + 0.03);
+            n.connect(hp).connect(g).connect(audioCtx.destination);
+            n.start(time); n.stop(time + 0.035);
+            scheduledSubs.push(n);
+            if (scheduledSubs.length > 32) scheduledSubs.shift();
+        }
+
+        function stopScheduledSubs() {
+            scheduledSubs.forEach(n => { try { n.stop(); } catch (e) {} });
+            scheduledSubs = [];
+        }
+
+        // Root bass note: sine + octave + fifth only (no 5th harmonic, so it can never
+        // fake a major third and fool the chord detector into a false "correct")
+        let bassUntil = 0;
+        function playBass(time, chord, maxDur) {
+            const pc = NATURAL_PC[chord.replace('m', '')];
+            if (pc === undefined) return;
+            let midi = 43;                              // G2 — keeps every root in 98–185 Hz
+            while (midi % 12 !== pc) midi++;
+            const f = 440 * Math.pow(2, (midi - 69) / 12);
+            const dur = Math.min(1.0, maxDur);
+            const lp = audioCtx.createBiquadFilter();
+            lp.type = 'lowpass'; lp.frequency.value = 1200;
+            const g = audioCtx.createGain();
+            g.gain.setValueAtTime(0.0001, time);
+            g.gain.exponentialRampToValueAtTime(0.5, time + 0.012);
+            g.gain.exponentialRampToValueAtTime(0.001, time + dur);
+            lp.connect(g).connect(audioCtx.destination);
+            [[1, 1], [2, 0.35], [3, 0.12]].forEach(([h, lv]) => {
+                const o = audioCtx.createOscillator();
+                o.type = 'sine'; o.frequency.value = f * h;
+                const og = audioCtx.createGain();
+                og.gain.value = lv;
+                o.connect(og).connect(lp);
+                o.start(time); o.stop(time + dur + 0.02);
+            });
+            bassUntil = time + dur;
+        }
+
         function triggerSoundForBeat(beatIndex) {
             initAudio();
             const t = audioCtx.currentTime;
             lastClickTime = t;
             const kit = soundSelect.value;
+            const beatSec = 60 / (parseInt(bpmInput.value) || 60);
             const isAccent = (beatIndex === 0);
+            const isSecondary = !isAccent && groupStarts.includes(beatIndex) &&
+                                meters[meterKey].groups.some(g => g > 1);
+            const m = meters[meterKey];
 
             if (kit === 'beep') {
-                playTone(t, isAccent ? 1200 : 800);
+                playTone(t, isAccent ? 1200 : isSecondary ? 1000 : 800);
             } 
             else if (kit === 'woodblock') {
-                playWoodblock(t, isAccent); 
+                playWoodblock(t, isAccent, isSecondary); 
             }
             else if (kit === 'rock') {
                 playHiHat(t); 
-                if (beatIndex === 0 || beatIndex === 2) {
-                    playKick(t);
-                } else {
-                    playSnare(t);
-                }
+                if (m.kick.includes(beatIndex)) playKick(t);
+                if (m.snare.includes(beatIndex)) playSnare(t);
             }
             else if (kit === 'blues') {
                 playRide(t); 
-                playKick(t); 
-                if (beatIndex === 1 || beatIndex === 3) {
-                    playSnare(t); 
-                }
+                if (groupStarts.includes(beatIndex)) playKick(t); 
+                if (m.snare.includes(beatIndex)) playSnare(t);
             }
+            else if (kit === 'cowbell') {
+                playCowbell(t, isAccent, isSecondary);
+            }
+            else if (kit === 'rimshot') {
+                playRimshot(t, isAccent, isSecondary);
+            }
+            else if (kit === 'analog') {
+                playAnalog(t, isAccent, isSecondary);
+            }
+            else if (kit === 'shuffle') {
+                // Ride on the beat; in x/4 meters add the swung "and" (last third of the beat).
+                // x/8 meters are already felt in threes, so every click is part of the shuffle.
+                playRide(t, 0.35, 0.35);
+                if (swingUpbeat()) playRide(t + beatSec * 2 / 3, 0.22, 0.25);
+                if (meterKey.endsWith('/4') ? m.kick.includes(beatIndex) : groupStarts.includes(beatIndex)) playKick(t);
+                if (m.snare.includes(beatIndex)) playSnare(t);
+            }
+
+            // Subdivision ticks between this click and the next
+            const sub = parseInt(subdivSelect.value);
+            if (sub > 1 && !(kit === 'shuffle' && sub === 2 && swingUpbeat())) {
+                for (let k = 1; k < sub; k++) playSubTick(t + beatSec * k / sub);
+            }
+
+            // Root of the chord for this measure on beat 1
+            if (bassToggle.checked && isAccent && isPlaying && lastChord) {
+                playBass(t, lastChord, beatSec * 0.95);
+            }
+        }
+
+        function swingUpbeat() {
+            return soundSelect.value === 'shuffle' && meterKey.endsWith('/4');
         }
 
         // --- CHORD DETECTION ENGINE ---
@@ -901,7 +1198,8 @@
         function clickGateSeconds() {
             // Only the first instant of each sound is inside the 70–1000 Hz band we analyse
             const kit = soundSelect.value;
-            return { beep: 0.10, woodblock: 0.06, rock: 0.15, blues: 0.25 }[kit] || 0.15;
+            return { beep: 0.10, woodblock: 0.06, rock: 0.15, blues: 0.25,
+                     cowbell: 0.36, rimshot: 0.05, analog: 0.04, shuffle: 0.25 }[kit] || 0.15;
         }
 
         function detectTick() {
@@ -917,6 +1215,7 @@
             const windowSec = FFT_SIZE / audioCtx.sampleRate;
             const gated = !headphonesToggle.checked && (
                 (isPlaying && audioCtx.currentTime - lastClickTime < windowSec + clickGateSeconds()) ||
+                (isPlaying && audioCtx.currentTime < bassUntil + windowSec) ||
                 performance.now() < voiceUntil
             );
 
@@ -1046,9 +1345,7 @@
         function triggerBeat() {
             triggerSoundForBeat(currentBeat);
 
-            for (let i = 0; i < beatsPerMeasure; i++) {
-                document.getElementById(`dot-${i}`).classList.remove('active', 'active-accent', 'active-prep');
-            }
+            clearDots();
             
             const activeDot = document.getElementById(`dot-${currentBeat}`);
             
@@ -1065,12 +1362,13 @@
 
                 activeDot.classList.add('active-accent');
                 chordDisplay.style.color = "#ffffff";     
-            } else if (currentBeat === 3) {
+            } else if (currentBeat === beatsPerMeasure - 1) {
                 activeDot.classList.add('active-prep');   
                 updateChord();                            
                 chordDisplay.style.color = "#ffaa00";     
             } else {
-                activeDot.classList.add('active');        
+                const secondary = groupStarts.includes(currentBeat) && meters[meterKey].groups.some(g => g > 1);
+                activeDot.classList.add(secondary ? 'active-secondary' : 'active');
                 chordDisplay.style.color = "#ffffff";     
             }
 
@@ -1090,25 +1388,25 @@
             score = { hits: 0, total: 0 };
 
             currentBeat = 0;
+            isPlaying = true;
             triggerBeat(); 
             timerID = setInterval(triggerBeat, intervalMs);
             
             startStopBtn.innerText = 'STOP';
             startStopBtn.classList.add('playing');
-            isPlaying = true;
         }
 
         function stopMetronome() {
             clearInterval(timerID);
+            stopScheduledSubs();
+            bassUntil = 0;
             window.speechSynthesis.cancel(); 
             chordDisplay.innerText = '-';
             chordDisplay.style.color = "#ffffff";
             renderChordDiagram(null);
             playingChord = '';
             if (micStream) { showDetection(null); updateScoreDisplay(); }
-            for (let i = 0; i < beatsPerMeasure; i++) {
-                document.getElementById(`dot-${i}`).classList.remove('active', 'active-accent', 'active-prep');
-            }
+            clearDots();
 
             startStopBtn.innerText = 'START';
             startStopBtn.classList.remove('playing');
